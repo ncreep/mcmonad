@@ -32,7 +32,6 @@ module MCMonad.Operations
     , chooseOriginTag
     , placeManaged
     , windowsToPark
-    , raiseOrder
     , stillNative
       -- * Overlay snapshot
     , buildOverlaySnapshot
@@ -328,9 +327,8 @@ windows f = do
         modify $ \s -> s { frameRepairs = foldr M.delete (frameRepairs s) toClear }
         io $ sendCommand conn (SetFrames frames)
 
-    let toRaise = raiseOrder (M.keysSet (W.floating currentAfterSticky)) toShow newVisible
-    unless (null toRaise) $
-        io $ sendCommand conn (ShowWindows (map wrWindowId toRaise))
+    unless (null toShow) $
+        io $ sendCommand conn (ShowWindows (map wrWindowId toShow))
 
     let toHideAll = windowsToPark visibleChanged toHide orphaned
     unless (null toHideAll) $
@@ -357,8 +355,10 @@ windows f = do
     -- Also after any raise: raising a window makes it its application's
     -- key window, so bringing up a workspace on another screen that holds
     -- a second window of the focused application would otherwise leave the
-    -- keyboard there while the StackSet focus has not moved.
-    when (newFocus /= oldFocus || not (null toRaise)) $
+    -- keyboard there while the StackSet focus has not moved. With the
+    -- AXRaise revert, every window in 'toShow' is raised (not just a
+    -- 'raiseOrder'-filtered subset), so that is what "any raise" means now.
+    when (newFocus /= oldFocus || not (null toShow)) $
         case newFocus of
             Just w  -> io $ sendCommand conn (FocusWindow (wrWindowId w) (wrPid w))
             Nothing -> return ()
@@ -933,20 +933,6 @@ placeManaged wr originTag transform ws =
         | isJust originTag && not (W.member wr ws') = W.insertUp wr ws'
         | otherwise = ws'
 
--- | The windows to bring to the front after a pass, last on top, given
--- the floating windows, the windows that just came on screen and all
--- visible windows. Nothing is raised unless something came on screen:
--- raising on every pass moves keyboard focus between an application's
--- windows. When something did, the new tiled windows go up first and
--- then every visible floating window, new or not, so that a float that
--- was already there (a sticky one, say) is not buried by the tiles that
--- just arrived.
-raiseOrder :: Ord a => S.Set a -> [a] -> [a] -> [a]
-raiseOrder floats shown visible
-    | null shown = []
-    | otherwise  = filter (not . isFloat) shown ++ filter isFloat visible
-  where isFloat = (`S.member` floats)
-
 -- | The native floats that still are: those the window set floats, and
 -- those a restore still holds to float again. A window leaves the rest by
 -- any of several routes (sunk by a hotkey, destroyed, dropped by a hook),
@@ -955,7 +941,6 @@ raiseOrder floats shown visible
 stillNative :: Ord a => W.StackSet i l a sid sd -> M.Map a pending -> M.Map a r -> M.Map a r
 stillNative ws pending = M.filterWithKey $ \w _ ->
     M.member w (W.floating ws) || M.member w pending
-
 -- | Windows to park after a pass. Orphans (windows a layout left without a
 -- rect) are always parked; the windows leaving the visible set only when
 -- that set changed.
