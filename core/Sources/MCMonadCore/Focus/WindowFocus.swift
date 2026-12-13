@@ -108,20 +108,34 @@ enum WindowFocus {
     private static func raiseWindow(pid: pid_t, windowId: UInt32) -> String {
         let appElement = AXUIElementCreateApplication(pid)
         var windowsRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
+        let fetchStart = Date()
+        let fetchStatus = AXUIElementCopyAttributeValue(
             appElement,
             kAXWindowsAttribute as CFString,
             &windowsRef
-        ) == .success,
+        )
+        let fetchMs = Date().timeIntervalSince(fetchStart) * 1000
+        guard fetchStatus == .success,
         let windows = windowsRef as? [AXUIElement] else {
+            if fetchMs > 15 {
+                logStderr("DIAG slow AX windows-fetch: pid=\(pid) ms=\(Int(fetchMs)) result=failed\n")
+            }
             return "ax-windows-failed"
+        }
+        if fetchMs > 15 {
+            logStderr("DIAG slow AX windows-fetch: pid=\(pid) ms=\(Int(fetchMs)) count=\(windows.count)\n")
         }
 
         for window in windows {
             var wid: CGWindowID = 0
             if _AXUIElementGetWindow(window, &wid) == .success,
                wid == CGWindowID(windowId) {
+                let raiseStart = Date()
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                let raiseMs = Date().timeIntervalSince(raiseStart) * 1000
+                if raiseMs > 15 {
+                    logStderr("DIAG slow AX raise-action: pid=\(pid) wid=\(windowId) ms=\(Int(raiseMs))\n")
+                }
                 return "ok"
             }
         }
@@ -156,5 +170,27 @@ enum WindowFocus {
 
         eventBytes[0x08] = 0x02
         _ = SLPSPostEventRecordTo(&psn, &eventBytes)
+
+        // DIAGNOSTIC: the synthetic events above are only delivered once the
+        // target app's own run loop drains its event queue, which macOS may
+        // throttle while the window is still occluded. Poll the window's
+        // on-screen flag to see whether it stays occluded for however long
+        // the delayed second activation notification takes to show up.
+        watchOcclusion(windowId: windowId)
+    }
+
+    /// DIAGNOSTIC: logs kCGWindowIsOnscreen transitions for `windowId` for a
+    /// few seconds after a synthetic key-window post, to correlate against
+    /// the delayed second NSWorkspace activation seen in Main.hs's DIAG logs.
+    private static func watchOcclusion(windowId: UInt32, sample: Int = 0, lastOnscreen: Bool? = nil) {
+        guard sample < 80 else { return } // 80 * 200ms = 16s
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowId)) as? [[String: Any]]
+        let onscreen = (info?.first?[kCGWindowIsOnscreen as String] as? Bool) ?? false
+        if onscreen != lastOnscreen {
+            logStderr("DIAG occlusion wid=\(windowId) sample=\(sample) onscreen=\(onscreen)\n")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            watchOcclusion(windowId: windowId, sample: sample + 1, lastOnscreen: onscreen)
+        }
     }
 }

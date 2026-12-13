@@ -59,6 +59,7 @@ module MCMonad.Core
     , isSettlingEcho
     , isSettlingPidEcho
     , withinSettleWindow
+    , settleGrace
     ) where
 
 import Control.Concurrent.MVar

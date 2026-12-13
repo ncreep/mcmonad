@@ -594,6 +594,10 @@ sendCommand conn cmd = do
 readEvent :: Connection -> IO Event
 readEvent conn = do
     line <- BS8.hGetLine (connHandle conn)
+    -- DIAGNOSTIC: the instant this raw line was actually read off the
+    -- socket, before any decoding/dispatch, to isolate transport-level
+    -- delay from later processing delay.
+    logTS $ "DIAG raw line read (" ++ show (BS.length line) ++ " bytes)"
     either fail return (decodeEvent line)
 
 -- | Parser diagnostics can quote field values too. Keep the operation and

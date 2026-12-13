@@ -226,6 +226,10 @@ private final class SocketState: @unchecked Sendable {
         defer { lock.unlock() }
         guard let handle = clientHandle else { return }
         let fd = handle.fileDescriptor
+        // DIAGNOSTIC: bound the raw Darwin.write call itself, to tell
+        // apart "the write to the socket blocked" from "Haskell read it
+        // promptly but was slow to act on it".
+        let writeStart = Date()
         let failure: String? = data.withUnsafeBytes { raw -> String? in
             var sent = 0
             while sent < raw.count {
@@ -235,6 +239,10 @@ private final class SocketState: @unchecked Sendable {
                 return String(cString: strerror(errno))
             }
             return nil
+        }
+        let writeMs = Date().timeIntervalSince(writeStart) * 1000
+        if writeMs > 5 {
+            logStderr("DIAG slow socket write: \(Int(writeMs))ms bytes=\(data.count)\n")
         }
         if let failure {
             logger.warning("Write to client failed (\(failure)); disconnecting it")

@@ -91,6 +91,25 @@ final class SkyLightEventObserver {
         } else {
             Self.logger.error("Event observer failed to register any callbacks")
         }
+
+        // DIAGNOSTIC: catch every raw CGS event type, not just the curated
+        // set above, to find what signal (e.g. an 808/windowFocused) fires
+        // for a window mcmonad never explicitly raises or shows -- the
+        // alt-tab-macos-mcmonad fork bumps its MRU order on "an 808, a
+        // visible-Space join, or an in-app raise", and mcmonad's own
+        // command log shows none of the latter two for the window in
+        // question, so this logs literally everything to find which one
+        // it actually is. 0xFFFFFFFF (CGSEventType.all) is not a real
+        // wildcard for _registerConnectionNotifyProc -- it registered
+        // successfully but delivered nothing -- so register every type in
+        // a broad numeric range individually instead.
+        var rawRegisteredCount = 0
+        for raw: UInt32 in 1 ..< 2000 {
+            if skyLight.registerForRawNotification(eventRaw: raw, callback: skyLightRawDiagCallback) {
+                rawRegisteredCount += 1
+            }
+        }
+        logStderr("DIAG raw-catchall registered=\(rawRegisteredCount)\n")
     }
 
     func stop() {
@@ -394,4 +413,21 @@ private func skyLightNotifyCallback(
     cid _: Int32
 ) {
     handleRawEvent(eventType: event, data: data, length: length)
+}
+
+// DIAGNOSTIC: logs every raw CGS event, unfiltered, with both candidate
+// windowId offsets (0 and 8) so a type this codebase doesn't otherwise
+// decode (e.g. 808) is still visible. See the registration comment in
+// 'SkyLightEventObserver.start' for why.
+private func skyLightRawDiagCallback(
+    event: UInt32,
+    data: UnsafeMutableRawPointer?,
+    length: Int,
+    context _: UnsafeMutableRawPointer?,
+    cid _: Int32
+) {
+    let w0 = readUInt32(from: data, length: length, offset: 0)
+    let w8 = readUInt32(from: data, length: length, offset: 8)
+    logStderr("RAWEVENT type=\(event) w@0=\(w0.map(String.init) ?? "-") "
+        + "w@8=\(w8.map(String.init) ?? "-") len=\(length)\n")
 }

@@ -449,6 +449,18 @@ final class SkyLight: @unchecked Sendable {
         return _registerConnectionNotifyProc(cid, callback, event.rawValue, context) == 0
     }
 
+    /// DIAGNOSTIC: same as 'registerForNotification' but by a raw event
+    /// number, for types this codebase's 'CGSEventType' enum doesn't name.
+    func registerForRawNotification(
+        eventRaw: UInt32,
+        callback: @escaping ConnectionNotifyCallback,
+        context: UnsafeMutableRawPointer? = nil
+    ) -> Bool {
+        let cid = getMainConnectionID()
+        guard cid != 0 else { return false }
+        return _registerConnectionNotifyProc(cid, callback, eventRaw, context) == 0
+    }
+
     func unregisterForNotification(
         event: CGSEventType,
         callback: @escaping ConnectionNotifyCallback

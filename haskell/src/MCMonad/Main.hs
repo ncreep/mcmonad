@@ -16,7 +16,7 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Int (Int32)
 import Data.Word (Word32, Word64)
-import Data.Time.Clock (getCurrentTime)
+import Data.Time.Clock (getCurrentTime, diffUTCTime)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.IO (hWaitForInput)
 import System.Environment (getArgs, lookupEnv)
@@ -879,6 +879,15 @@ handleFocusedWindowChanged :: Word32 -> Int32 -> M ()
 handleFocusedWindowChanged wid pid = do
     fi <- gets focusIntent
     now <- io getCurrentTime
+    io $ logTS $ "DIAG FocusedWindowChanged wid=" ++ show wid ++ " pid=" ++ show pid
+        ++ " fi=" ++ case fi of
+             Nothing -> "none"
+             Just i -> "target=" ++ show (fiTarget i)
+                 ++ " settling=" ++ show (Set.toList (fiSettling i))
+                 ++ " msLeft=" ++ show (round (1000 * diffUTCTime (fiSettleUntil i) now) :: Integer)
+                 ++ " isTarget=" ++ show (isFocusIntentTarget wid pid i)
+                 ++ " isSettlingEcho=" ++ show (isSettlingEcho wid pid i)
+                 ++ " withinWindow=" ++ show (withinSettleWindow now i)
     case fi of
         Just i | isFocusIntentTarget wid pid i ->
             -- Exact match: AX is confirming our command. StackSet is
@@ -1003,6 +1012,15 @@ handleFrontAppChangedGenuine :: Int32 -> M ()
 handleFrontAppChangedGenuine pid = do
     fi <- gets focusIntent
     now <- io getCurrentTime
+    io $ logTS $ "DIAG FrontAppChanged pid=" ++ show pid
+        ++ " fi=" ++ case fi of
+             Nothing -> "none"
+             Just i -> "target=" ++ show (fiTarget i)
+                 ++ " settling=" ++ show (Set.toList (fiSettling i))
+                 ++ " msLeft=" ++ show (round (1000 * diffUTCTime (fiSettleUntil i) now) :: Integer)
+                 ++ " isTargetPid=" ++ show (isIntentTargetPid pid i)
+                 ++ " isSettlingPidEcho=" ++ show (isSettlingPidEcho pid i)
+                 ++ " withinWindow=" ++ show (withinSettleWindow now i)
     case fi of
         Just i | isIntentTargetPid pid i ->
             -- App-level confirmation. No-op; keep intent armed.

@@ -8,7 +8,7 @@ import MCMonad.Core
     , updateAffinities, visibleAffinities, resolveFocusedWindow
     , FocusIntent(..), armingIntent, isFocusIntentTarget
     , isIntentTargetPid, isSettlingEcho, isSettlingPidEcho
-    , withinSettleWindow
+    , withinSettleWindow, settleGrace
     , armKillChurnSuppression, armEmptyWorkspaceGuard, shouldSuppressFrontApp
     , PendingWindow(..), ParkRetries(..), Timer(..), Layout(..), LayoutClass(..)
     )
@@ -636,14 +636,14 @@ prop_isSettlingPidEcho_matches_and_rejects w otherPid =
 -- The settle window is what makes echo-suppression safe: a set member is
 -- suppressible at arming time, but NOT once the grace has elapsed — past
 -- the deadline the same window's event is a genuine later user switch and
--- must be free to move the current screen. (settleGrace is 0.6s.)
+-- must be free to move the current screen.
 prop_settle_window_bounds_suppression :: WindowRef -> Property
 prop_settle_window_bounds_suppression w =
     case armingIntent originBase (Set.singleton w) (Just w) of
         Nothing -> property False
         Just i  -> property $
             withinSettleWindow originBase i
-            && not (withinSettleWindow (addUTCTime 2 originBase) i)
+            && not (withinSettleWindow (addUTCTime (settleGrace + 1) originBase) i)
 
 -- settleGrace exists to cover the real macOS AX-settle burst (per
 -- CommandExecutor.swift's own DEFIED re-verify, ~500ms), not just an

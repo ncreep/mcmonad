@@ -56,6 +56,25 @@ final class CommandExecutor {
     }
 
     func execute(_ command: IPCCommand) {
+        // DIAGNOSTIC: total main-actor time this one command took,
+        // including every blocking AX/SkyLight call inside it. Individual
+        // calls measured fast in isolation; this checks whether their sum
+        // per command is still enough to back up the queue behind it.
+        let cmdStart = Date()
+        let cmdLabel: String
+        switch command {
+        case .setFrames(let frames): cmdLabel = "setFrames count=\(frames.count)"
+        case .hideWindows(let ids): cmdLabel = "hideWindows count=\(ids.count)"
+        case .showWindows(let ids): cmdLabel = "showWindows count=\(ids.count)"
+        case .focusWindow(let wid, let pid): cmdLabel = "focusWindow wid=\(wid) pid=\(pid)"
+        default: cmdLabel = "other"
+        }
+        defer {
+            let ms = Date().timeIntervalSince(cmdStart) * 1000
+            if ms > 30 {
+                logStderr("DIAG slow command total: \(cmdLabel) ms=\(Int(ms))\n")
+            }
+        }
         switch command {
         case .setFrames(let frames):
             executeSetFrames(frames)
@@ -189,10 +208,28 @@ final class CommandExecutor {
 
         skylight.disableUpdate()
 
+        // DIAGNOSTIC: AXUIElementSetAttributeValue is a synchronous,
+        // blocking round-trip into the target app's own AX handler, and
+        // every write in this function runs on the main actor -- the same
+        // one that services NSWorkspace/run-loop notifications. If any one
+        // write in a batch blocks for real wall-clock time (the target
+        // app busy/slow to service it), everything queued behind it on the
+        // main actor is delayed by exactly that much, including delivery
+        // of the next real activation notification. Logged whenever a
+        // single write takes longer than 15ms, to catch that in the act.
+        func logIfSlow(_ label: String, windowId: UInt32, pid: Int32, start: Date) {
+            let ms = Date().timeIntervalSince(start) * 1000
+            if ms > 15 {
+                logStderr("DIAG slow AX write: \(label) wid=\(windowId) pid=\(pid) ms=\(Int(ms))\n")
+            }
+        }
+
         func writePosition(_ a: FrameAssignment, _ ax: AXUIElement, phase: Int, at origin: CGPoint? = nil) {
             var pos = origin ?? CGPoint(x: a.frame.origin.x, y: a.frame.origin.y)
             if let v = AXValueCreate(.cgPoint, &pos) {
+                let start = Date()
                 let err = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, v)
+                logIfSlow("setPosition phase=\(phase)", windowId: a.windowId, pid: a.pid, start: start)
                 FrameLog.emit(source: .cmdAxPos,
                               windowId: a.windowId, pid: a.pid,
                               rect: CGRect(origin: pos, size: a.frame.size),
@@ -205,7 +242,9 @@ final class CommandExecutor {
         func writeSize(_ a: FrameAssignment, _ ax: AXUIElement, phase: Int) {
             var size = CGSize(width: a.frame.width, height: a.frame.height)
             if let v = AXValueCreate(.cgSize, &size) {
+                let start = Date()
                 let err = AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, v)
+                logIfSlow("setSize phase=\(phase)", windowId: a.windowId, pid: a.pid, start: start)
                 FrameLog.emit(source: .cmdAxSize,
                               windowId: a.windowId, pid: a.pid, rect: a.frame,
                               tHash: TitleHash.hash(windowId: a.windowId, pid: a.pid),
@@ -519,7 +558,19 @@ final class CommandExecutor {
         // shows as that many separate repaints instead of one.
         SkyLight.shared.disableUpdate()
         for wid in windowIds {
-            guard let snap = SkyLightQuery.queryWindow(wid) else {
+            // DIAGNOSTIC: time the geometry read used to decide whether
+            // this window even needs touching -- this runs for every
+            // window in the (oversized, whole-non-visible-set) hide list
+            // every pass, including ones already parked, so if it has any
+            // real per-call cost it's paid N times per switch regardless
+            // of how few windows actually changed.
+            let queryStart = Date()
+            let snapOpt = SkyLightQuery.queryWindow(wid)
+            let queryMs = Date().timeIntervalSince(queryStart) * 1000
+            if queryMs > 5 {
+                logStderr("DIAG slow queryWindow: wid=\(wid) ms=\(Int(queryMs))\n")
+            }
+            guard let snap = snapOpt else {
                 FrameLog.emit(source: .cmdHideMove, windowId: wid, result: "no-snap")
                 continue
             }
@@ -547,12 +598,17 @@ final class CommandExecutor {
             // window that is not parked and asks again: for as long as the
             // fullscreen Space is showing, every hidden window was
             // re-parked a hundred times a second.
+            let start = Date()
             let wrote = AXWindowService.setFrame(
                 target,
                 windowId: wid,
                 pid: snap.pid,
                 currentHint: snap.frame
             )
+            let ms = Date().timeIntervalSince(start) * 1000
+            if ms > 15 {
+                logStderr("DIAG slow AX write: hideMove wid=\(wid) pid=\(snap.pid) ms=\(Int(ms))\n")
+            }
             FrameLog.emit(source: .cmdHideMove,
                           windowId: wid, pid: snap.pid, rect: target,
                           tHash: TitleHash.hash(windowId: wid, pid: snap.pid),
