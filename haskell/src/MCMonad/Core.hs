@@ -940,6 +940,21 @@ data FocusIntent = FocusIntent
 -- Comfortably covers the macOS AX-settle burst (the core's DEFIED
 -- re-verify uses 500ms) while staying short enough that a deliberate
 -- keyboard app-switch a beat later is treated as genuine intent.
+--
+-- A window's own-echo can occasionally arrive later than this (1-1.5s
+-- observed on a busy app) and get misread as a genuine switch, handing
+-- the focus target to it mid-settle. Raising this constant to cover
+-- that was tried and reverted: 'fiSettling' is every visible window on
+-- every screen, not just the target, so a longer grace also swallows
+-- fast *real* alt-tabbing between ordinary windows (every other press
+-- dropped at 2.0s against a human's ~1.5-2s cadence) -- a far more
+-- common and worse regression than the bug it fixed. The real fix was
+-- to narrow what counts as a suppressible echo instead: an exact
+-- (wid, pid) match against 'fiSettling' is never time-gated by this
+-- constant (see 'MCMonad.Main.handleFocusedWindowChanged'), the same
+-- as the unbounded exact match on 'fiTarget'. This constant still
+-- bounds the broader, pid-only echoes ('isSettlingPidEcho'), which
+-- can't name a single window and so stay genuinely ambiguous past it.
 settleGrace :: NominalDiffTime
 settleGrace = 0.6
 

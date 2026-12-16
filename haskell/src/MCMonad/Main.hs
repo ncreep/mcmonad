@@ -885,15 +885,17 @@ handleFocusedWindowChanged wid pid = do
             -- already on this window. Leave intent armed in case more
             -- divergences follow.
             return ()
-        Just i | withinSettleWindow now i && isSettlingEcho wid pid i ->
-            -- A window this layout pass moved is reporting focus, and it's
-            -- soon enough after the write to be macOS settling around our
-            -- own AX, not the user. No-op: a secondary monitor's worth
-            -- of settling echoes must not be able to flip the current
-            -- screen. Past the
-            -- settle deadline this guard lapses, so a genuine later switch
-            -- to one of these windows still follows. A real click clears
-            -- the intent outright.
+        Just i | isSettlingEcho wid pid i ->
+            -- An exact window this layout pass moved is reporting focus.
+            -- Unlike the pid-only echo below, (wid, pid) names one window,
+            -- so this is as unambiguous as the 'isFocusIntentTarget' exact
+            -- match above and is never time-gated either: a same-window
+            -- echo arriving late (observed 1-1.5s on a busy app, see
+            -- 'settleGrace') is still our own write settling, not the user,
+            -- and letting the settle deadline lapse on it let a later echo
+            -- for this exact window be misread as a genuine switch and hand
+            -- the focus target to it mid-settle. A real click clears the
+            -- intent outright, so this cannot swallow one indefinitely.
             return ()
         Just i | isIntentTargetPid pid i ->
             -- Same app, different window (the exact-match guard above
